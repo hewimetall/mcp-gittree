@@ -925,4 +925,375 @@ mod tests {
         let err = checkout_tree_to(&repo, tree_id, &dest);
         assert!(err.is_err());
     }
+
+    #[test]
+    fn default_adapter_is_usable() {
+        let git = GixGitAdapter::default();
+        let dir = tempdir().unwrap();
+        assert!(git.init_bare(&dir.path().join("d.git")).is_ok());
+    }
+
+    #[test]
+    fn clone_bare_rejects_existing_dest() {
+        let dir = tempdir().unwrap();
+        let git = GixGitAdapter::new();
+        let dest = dir.path().join("exists.git");
+        fs::create_dir_all(&dest).unwrap();
+        let err = git
+            .clone_bare("file:///tmp/nope", &dest)
+            .unwrap_err();
+        assert!(err.to_string().contains("already exists"));
+    }
+
+    #[test]
+    fn clone_bare_rejects_bad_url() {
+        let dir = tempdir().unwrap();
+        let git = GixGitAdapter::new();
+        let err = git
+            .clone_bare("://bad", &dir.path().join("bad.git"))
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("parse url")
+                || err.to_string().contains("prepare_clone_bare")
+                || err.to_string().contains("clone fetch")
+        );
+    }
+
+    #[test]
+    fn create_branch_rejects_duplicate() {
+        let dir = tempdir().unwrap();
+        let git = GixGitAdapter::new();
+        let bare = git.init_bare(&dir.path().join("b.git")).unwrap();
+        let err = git.create_branch(&bare, "main", "HEAD").unwrap_err();
+        assert!(err.to_string().contains("already exists"));
+    }
+
+    #[test]
+    fn create_branch_rejects_missing_from_ref() {
+        let dir = tempdir().unwrap();
+        let git = GixGitAdapter::new();
+        let bare = git.init_bare(&dir.path().join("b.git")).unwrap();
+        let err = git
+            .create_branch(&bare, "nope", "refs/heads/missing")
+            .unwrap_err();
+        assert!(err.to_string().contains("resolve from_ref"));
+    }
+
+    #[test]
+    fn fetch_origin_without_remote_fails() {
+        let dir = tempdir().unwrap();
+        let git = GixGitAdapter::new();
+        let bare = git.init_bare(&dir.path().join("b.git")).unwrap();
+        let err = git.fetch_origin(&bare).unwrap_err();
+        assert!(err.to_string().contains("find remote origin"));
+    }
+
+    #[test]
+    fn checkout_worktree_branch_locked_elsewhere() {
+        let dir = tempdir().unwrap();
+        let git = GixGitAdapter::new();
+        let bare = git.init_bare(&dir.path().join("b.git")).unwrap();
+        let repo = gix::open(&bare).unwrap();
+        write_tree_commit(&repo, "main", &[("a.txt", b"a")]);
+        git.create_branch(&bare, "dev", "main").unwrap();
+        write_tree_commit(&repo, "dev", &[("b.txt", b"b")]);
+        let wt1 = git.add_worktree(&bare, &dir.path().join("wt1"), "dev").unwrap();
+        let wt2 = git.add_worktree(&bare, &dir.path().join("wt2"), "main").unwrap();
+        let err = git.checkout_worktree_branch(&wt2, "dev").unwrap_err();
+        assert!(err.to_string().contains("checked out"));
+        let _ = wt1;
+    }
+
+    #[test]
+    fn ensure_origin_updates_existing_url() {
+        let dir = tempdir().unwrap();
+        let git = GixGitAdapter::new();
+        let bare = git.init_bare(&dir.path().join("b.git")).unwrap();
+        git.ensure_origin(&bare, "https://old.example/repo.git")
+            .unwrap();
+        git.ensure_origin(&bare, "https://new.example/repo.git")
+            .unwrap();
+        let config = fs::read_to_string(bare.join("config")).unwrap();
+        assert!(config.contains("url = https://new.example/repo.git"));
+        assert!(!config.contains("old.example"));
+    }
+
+    #[test]
+    fn ensure_fetch_refspec_on_bare_without_origin_section() {
+        let dir = tempdir().unwrap();
+        let git = GixGitAdapter::new();
+        let bare = git.init_bare(&dir.path().join("b.git")).unwrap();
+        write_file(&bare.join("config"), "[core]\n\tbare = true\n").unwrap();
+        git.ensure_fetch_refspec(&bare).unwrap();
+        let config = fs::read_to_string(bare.join("config")).unwrap();
+        assert!(config.contains(FETCH_REFSPEC));
+    }
+
+    #[test]
+    fn list_worktrees_empty_when_no_worktrees_dir() {
+        let dir = tempdir().unwrap();
+        let git = GixGitAdapter::new();
+        let bare = git.init_bare(&dir.path().join("b.git")).unwrap();
+        assert!(git.list_worktrees(&bare).unwrap().is_empty());
+    }
+
+    #[test]
+    fn prune_returns_empty_when_nothing_deleted() {
+        let dir = tempdir().unwrap();
+        let git = GixGitAdapter::new();
+        let bare = git.init_bare(&dir.path().join("b.git")).unwrap();
+        git.add_worktree(&bare, &dir.path().join("wt"), "main").unwrap();
+        assert!(git.prune_deleted_worktrees(&bare).unwrap().is_empty());
+    }
+
+    #[test]
+    fn branch_checked_out_elsewhere_with_except_path() {
+        let dir = tempdir().unwrap();
+        let git = GixGitAdapter::new();
+        let bare = git.init_bare(&dir.path().join("b.git")).unwrap();
+        let wt = git.add_worktree(&bare, &dir.path().join("wt"), "main").unwrap();
+        assert!(git
+            .branch_checked_out_elsewhere(&bare, "main", None)
+            .unwrap());
+        assert!(!git
+            .branch_checked_out_elsewhere(&bare, "main", Some(&wt))
+            .unwrap());
+        assert!(!git
+            .branch_checked_out_elsewhere(&bare, "dev", None)
+            .unwrap());
+    }
+
+    #[test]
+    fn open_bare_failure_propagates() {
+        let git = GixGitAdapter::new();
+        assert!(git
+            .ensure_head_branch(&PathBuf::from("/no/such/bare.git"))
+            .is_err());
+        assert!(git.fetch_origin(&PathBuf::from("/no/such/bare.git")).is_err());
+        assert!(git
+            .create_branch(&PathBuf::from("/no/such/bare.git"), "x", "main")
+            .is_err());
+    }
+
+    #[test]
+    fn resolve_branch_ref_follows_head() {
+        let dir = tempdir().unwrap();
+        let bare = gix::init_bare(dir.path().join("b.git")).unwrap();
+        seed_empty_main(&bare).unwrap();
+        let resolved = resolve_branch_ref(&bare, "HEAD").unwrap();
+        assert_eq!(resolved, "refs/heads/main");
+        let resolved_empty = resolve_branch_ref(&bare, "").unwrap();
+        assert_eq!(resolved_empty, "refs/heads/main");
+    }
+
+    #[test]
+    fn head_branch_short_name_prefers_master() {
+        let dir = tempdir().unwrap();
+        let repo = gix::init_bare(dir.path().join("m.git")).unwrap();
+        write_file(&repo.path().join("HEAD"), "ref: refs/heads/master\n").unwrap();
+        let tree = gix::objs::Tree::empty();
+        let tree_id = repo.write_object(&tree).unwrap().detach();
+        let author = gix::actor::Signature {
+            name: "t".into(),
+            email: "t@t".into(),
+            time: gix::date::Time::now_local_or_utc(),
+        };
+        let mut ab = gix_date::parse::TimeBuf::default();
+        let mut cb = gix_date::parse::TimeBuf::default();
+        repo.commit_as(
+            author.to_ref(&mut cb),
+            author.to_ref(&mut ab),
+            "refs/heads/master",
+            "init",
+            tree_id,
+            std::iter::empty::<gix::ObjectId>(),
+        )
+        .unwrap();
+        ensure_head_branch_repo(&repo).unwrap();
+        assert_eq!(head_branch_short_name(&repo).unwrap(), "master");
+    }
+
+    #[test]
+    fn ensure_head_branch_repo_sets_master_when_no_symbolic_head() {
+        let dir = tempdir().unwrap();
+        let repo = gix::init_bare(dir.path().join("m2.git")).unwrap();
+        let tree = gix::objs::Tree::empty();
+        let tree_id = repo.write_object(&tree).unwrap().detach();
+        let author = gix::actor::Signature {
+            name: "t".into(),
+            email: "t@t".into(),
+            time: gix::date::Time::now_local_or_utc(),
+        };
+        let mut ab = gix_date::parse::TimeBuf::default();
+        let mut cb = gix_date::parse::TimeBuf::default();
+        repo.commit_as(
+            author.to_ref(&mut cb),
+            author.to_ref(&mut ab),
+            "refs/heads/master",
+            "init",
+            tree_id,
+            std::iter::empty::<gix::ObjectId>(),
+        )
+        .unwrap();
+        write_file(&repo.path().join("HEAD"), tree_id.to_string()).unwrap();
+        ensure_head_branch_repo(&repo).unwrap();
+        let head = fs::read_to_string(repo.path().join("HEAD")).unwrap();
+        assert!(head.contains("refs/heads/master"));
+    }
+
+    #[test]
+    fn read_head_branch_returns_none_for_detached() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("HEAD");
+        write_file(&path, "abc123deadbeef\n").unwrap();
+        assert!(read_head_branch(&path).is_none());
+    }
+
+    #[test]
+    fn read_worktree_path_from_gitdir_invalid() {
+        let dir = tempdir().unwrap();
+        write_file(&dir.path().join("gitdir"), "\n").unwrap();
+        assert!(read_worktree_path_from_gitdir(&dir.path().join("gitdir")).is_err());
+    }
+
+    #[test]
+    fn invalid_worktree_path_rejected() {
+        let dir = tempdir().unwrap();
+        let git = GixGitAdapter::new();
+        let bare = git.init_bare(&dir.path().join("b.git")).unwrap();
+        let err = git
+            .add_worktree(&bare, Path::new(""), "main")
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid worktree path"));
+    }
+
+    #[test]
+    fn checkout_nested_tree_and_executable() {
+        let dir = tempdir().unwrap();
+        let git = GixGitAdapter::new();
+        let bare = git.init_bare(&dir.path().join("b.git")).unwrap();
+        let repo = gix::open(&bare).unwrap();
+        let blob = repo.write_blob(b"#!/bin/sh\n").unwrap().detach();
+        let sub_blob = repo.write_blob(b"nested\n").unwrap().detach();
+        let mut sub = gix::objs::Tree::empty();
+        sub.entries.push(gix::objs::tree::Entry {
+            mode: gix::objs::tree::EntryKind::Blob.into(),
+            filename: "inner.txt".into(),
+            oid: sub_blob,
+        });
+        let sub_id = repo.write_object(&sub).unwrap().detach();
+        let mut root = gix::objs::Tree::empty();
+        root.entries.push(gix::objs::tree::Entry {
+            mode: gix::objs::tree::EntryKind::Tree.into(),
+            filename: "sub".into(),
+            oid: sub_id,
+        });
+        root.entries.push(gix::objs::tree::Entry {
+            mode: gix::objs::tree::EntryKind::BlobExecutable.into(),
+            filename: "run.sh".into(),
+            oid: blob,
+        });
+        root.entries.sort_by(|a, b| a.filename.cmp(&b.filename));
+        let tree_id = repo.write_object(&root).unwrap().detach();
+        let dest = dir.path().join("wt");
+        fs::create_dir_all(&dest).unwrap();
+        checkout_tree_to(&repo, tree_id, &dest).unwrap();
+        assert!(dest.join("sub/inner.txt").is_file());
+        assert!(dest.join("run.sh").is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(dest.join("run.sh")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o111, 0o111);
+        }
+    }
+
+    #[test]
+    fn checkout_rejects_path_escape_via_parent_components() {
+        let dir = tempdir().unwrap();
+        let git = GixGitAdapter::new();
+        let bare = git.init_bare(&dir.path().join("b.git")).unwrap();
+        let repo = gix::open(&bare).unwrap();
+        let blob = repo.write_blob(b"escape").unwrap().detach();
+        let mut sub = gix::objs::Tree::empty();
+        sub.entries.push(gix::objs::tree::Entry {
+            mode: gix::objs::tree::EntryKind::Blob.into(),
+            filename: "ok.txt".into(),
+            oid: blob,
+        });
+        let sub_id = repo.write_object(&sub).unwrap().detach();
+        let mut root = gix::objs::Tree::empty();
+        root.entries.push(gix::objs::tree::Entry {
+            mode: gix::objs::tree::EntryKind::Tree.into(),
+            filename: "..".into(),
+            oid: sub_id,
+        });
+        let tree_id = repo.write_object(&root).unwrap().detach();
+        let dest = dir.path().join("wt-escape");
+        fs::create_dir_all(&dest).unwrap();
+        let err = checkout_tree_to(&repo, tree_id, &dest);
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn path_contained_in_rejects_escape() {
+        let root = Path::new("/tmp/wt");
+        assert!(!path_contained_in(root, Path::new("/tmp/wt/../escape.txt")));
+        assert!(!is_safe_tree_entry_name("a/b"));
+        assert!(!is_safe_tree_entry_name("."));
+    }
+
+    #[test]
+    fn sync_local_branches_skips_head_and_nested() {
+        let dir = tempdir().unwrap();
+        let git = GixGitAdapter::new();
+        let bare = git.init_bare(&dir.path().join("b.git")).unwrap();
+        let repo = gix::open(&bare).unwrap();
+        write_tree_commit(&repo, "main", &[("x.txt", b"x")]);
+        let oid = repo.head_id().unwrap().detach();
+        write_file(
+            &bare.join("refs/remotes/origin/HEAD"),
+            format!("ref: refs/remotes/origin/main\n"),
+        )
+        .unwrap();
+        write_file(
+            &bare.join("refs/remotes/origin/main"),
+            format!("{oid}\n"),
+        )
+        .unwrap();
+        fs::create_dir_all(bare.join("refs/remotes/origin/nested")).unwrap();
+        write_file(
+            &bare.join("refs/remotes/origin/nested/leaf"),
+            format!("{oid}\n"),
+        )
+        .unwrap();
+        sync_local_branches_from_remote(&repo, "origin").unwrap();
+        assert!(repo.find_reference("refs/heads/main").is_ok());
+        assert!(repo.find_reference("refs/heads/nested").is_err());
+    }
+
+    #[test]
+    fn upsert_remote_section_appends_when_missing() {
+        let updated = upsert_remote_origin("", "https://x.git").unwrap();
+        assert!(updated.contains("[remote \"origin\"]"));
+        assert!(updated.contains("url = https://x.git"));
+        assert!(updated.contains(FETCH_REFSPEC));
+    }
+
+    #[test]
+    fn upsert_remote_fetch_updates_existing_section() {
+        let base = "[remote \"origin\"]\n\turl = https://old.git\n\tfetch = +refs/heads/*:refs/remotes/upstream/*\n";
+        let updated = upsert_remote_fetch(base, FETCH_REFSPEC).unwrap();
+        assert!(updated.contains(FETCH_REFSPEC));
+        assert!(!updated.contains("upstream"));
+    }
+
+    #[test]
+    fn read_config_file_missing_returns_empty() {
+        let dir = tempdir().unwrap();
+        assert_eq!(
+            read_config_file(&dir.path().join("missing")).unwrap(),
+            ""
+        );
+    }
 }

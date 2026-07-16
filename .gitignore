@@ -8,6 +8,10 @@ __pycache__/
 .coverage
 htmlcov/
 coverage.xml
+coverage-py.json
+coverage-rust.json
+*.profraw
+*.profdata
 *.egg-info/
 dist/
 uv.lock
