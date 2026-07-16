@@ -59,8 +59,19 @@ make test-rust
 make test
 make cov-py      # median ≥ 93%
 make cov-rust    # median ≥ 93%
-make e2e-vmcp
+make e2e-vmcp    # FastMCP Client tools/call (vmcp-style)
 ```
+
+`scripts/e2e_vmcp.py` default mode uses `Client(mcp)` (real MCP tool calls).
+Against a remote vmcp / HTTP MCP gateway:
+
+```bash
+MCP_GITTREE_MCP_URL=https://…/mcp \
+MCP_GITTREE_E2E_GIT_URL=https://github.com/org/repo.git \
+uv run python scripts/e2e_vmcp.py
+```
+
+Report: `/opt/cursor/artifacts/e2e-vmcp-report.json` (or `MCP_GITTREE_E2E_REPORT`).
 
 ## License
 
