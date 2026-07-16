@@ -48,9 +48,12 @@ origin = "https://github.com/org/my-app.git"
 
 `type` is required; roots come from `[types.<name>]`. Registry writes are serialized (lock + atomic rename).
 
-## Prompt
+## Prompt / skill
 
-MCP prompt `gittree_workflow` guides: session → add/list project → workspace → **set current** → work only there → fetch / prune.
+- MCP prompt `gittree_workflow` — short checklist for agents
+- Agent skill: [`skills/gittree-workflow/SKILL.md`](skills/gittree-workflow/SKILL.md)
+
+Flow: session → add/list project → workspace → **set current** → work only there → fetch / prune.
 
 ## Tests / coverage
 
