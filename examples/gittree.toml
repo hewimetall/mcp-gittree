@@ -1,0 +1,15 @@
+# Example mcp-gittree config.
+# Run: MCP_GITTREE_CONFIG=examples/gittree.toml uv run mcp-gittree
+# Or:  uv run mcp-gittree --config examples/gittree.toml
+#
+# Roots are expanded (~ → $HOME). Each project lives at:
+#   {types.<type>.root}/{name}/.bare
+
+[types.work]
+root = "~/mcp-gittree-data/work"
+
+[types.pet]
+root = "~/mcp-gittree-data/pet"
+
+[types.research]
+root = "~/mcp-gittree-data/research"

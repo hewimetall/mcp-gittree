@@ -1,0 +1,15 @@
+[build-system]
+requires = ["maturin>=1.8,<2"]
+build-backend = "maturin"
+
+[project]
+name = "mcp-gittree-git"
+version = "0.1.0"
+description = "GitPort + gix (bare, fetch, worktree; no git CLI, no commit, no push)"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.maturin]
+features = ["extension-module"]
+python-source = "python"
+module-name = "mcp_gittree_git._native"

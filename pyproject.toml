@@ -1,0 +1,61 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mcp-gittree"
+version = "0.1.0"
+description = "MCP git project/workspace/worktree manager (FastMCP + gix)"
+requires-python = ">=3.12"
+readme = "README.md"
+dependencies = [
+    "fastmcp>=2.0",
+    "pydantic>=2.12",
+    "mcp-gittree-git",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-cov>=6",
+    "ruff>=0.12",
+    "maturin>=1.8,<2",
+]
+
+[project.scripts]
+mcp-gittree = "mcp_gittree.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["python/mcp_gittree"]
+
+[tool.hatch.build.targets.wheel.sources]
+"python/mcp_gittree" = "mcp_gittree"
+
+[tool.uv]
+package = true
+
+[tool.uv.workspace]
+members = [".", "packages/mcp-gittree-git"]
+
+[tool.uv.sources]
+mcp-gittree-git = { workspace = true }
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["python", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["python"]
+
+[tool.coverage.run]
+source = ["mcp_gittree"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 0
+show_missing = true
